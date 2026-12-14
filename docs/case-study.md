@@ -7,7 +7,7 @@ because it changed the method.
 
 ## The environment
 
-`agent-workplace-env` is an MCP server for a seeded fake company. It has a people directory, chat, mail,
+`mcp-office-agent-benchmark` is an MCP server for a seeded fake company. It has a people directory, chat, mail,
 calendar and docs. The agent acts for one employee. It is graded only on the final state of the world, for
 example which invites exist, what was mailed and to whom, and what was shared, never on what it says. Every
 task passes a gate before any model runs on it: a scripted oracle must pass, doing nothing must fail, and

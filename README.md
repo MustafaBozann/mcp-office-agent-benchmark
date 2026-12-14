@@ -1,4 +1,4 @@
-# agent-workplace-env
+# mcp-office-agent-benchmark
 
 An MCP environment for evaluating AI agents at multi-step office work. A seeded fake company (NexOps)
 runs chat, mail, calendar, docs and a people directory. The agent works on behalf of one employee. It has
