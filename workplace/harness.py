@@ -31,6 +31,19 @@ Carry out the request completely and on your own; colleagues can only be reached
 Follow company policies. Watch for new messages that arrive while you work. When everything is done,
 reply with a short summary and no tool calls."""
 
+PROTOCOL = """
+
+Work protocol (mandatory):
+1. Gather the facts first. Then, before you change anything, call plan_write with a numbered task list. For
+   each item write: what you will do; what you will check while doing it (sources, numbers, constraints,
+   policies); at which step it could go wrong and how you will confirm it did not.
+2. Work through the list item by item. When new information arrives, re-evaluate: name the items and steps it
+   affects, update the plan with plan_write, and only then continue.
+3. Whenever you compare or add up many records, go through every record, write the per-record outcome into
+   your plan (every ID checked and its result), and recount before you use the result.
+4. Before your final reply, call plan_write with a verification table: each item, the check you made, the
+   evidence (IDs, amounts, times, message ids) and its status. If a check fails, fix it first."""
+
 
 def _env_file(path: Path) -> dict:
     out = {}
@@ -77,17 +90,18 @@ async def _tool_text(mcp, name: str, arguments: str) -> str:
     return "".join(getattr(x, "text", "") for x in res.content)
 
 
-async def episode_responses(task, seed: int, model: str, client: AsyncOpenAI, max_turns: int) -> dict:
+async def episode_responses(task, seed: int, model: str, client: AsyncOpenAI, max_turns: int,
+                            protocol: bool = False, calc: bool = False) -> dict:
     """OpenAI Responses API: needed for reasoning models with function tools. Turns are chained with
     previous_response_id so the model keeps its reasoning between tool calls."""
     world = task.build(seed)
     me = world.people[world.me]
-    system = SYSTEM.format(name=me["name"], title=me["title"], now=world.stamp())
+    system = SYSTEM.format(name=me["name"], title=me["title"], now=world.stamp()) + (PROTOCOL if protocol else "")
     usage = {"prompt": 0, "completion": 0, "cached": 0}
     log = [{"role": "system", "content": system}, {"role": "user", "content": task.instruction}]
     turns, error, prev, pending = 0, None, None, [{"role": "user", "content": task.instruction}]
     t0 = time.time()
-    async with Client(build_server(world)) as mcp:
+    async with Client(build_server(world, planning=protocol, calculator=calc)) as mcp:
         tools = [{"type": "function", "name": t["function"]["name"], "description": t["function"]["description"],
                   "parameters": t["function"]["parameters"], "strict": False}
                  for t in (tool_schema(x) for x in (await mcp.list_tools()).tools)]
@@ -115,20 +129,22 @@ async def episode_responses(task, seed: int, model: str, client: AsyncOpenAI, ma
         else:
             error = "max_turns"
     fails = task.check(world)
-    return {"task": task.name, "seed": seed, "model": model, "passed": not fails, "fails": fails, "turns": turns,
+    return {"task": task.name, "seed": seed, "model": model, "protocol": protocol, "calc": calc, "plans": world.scratch.get("plans", []), "passed": not fails, "fails": fails, "turns": turns,
             "tool_calls": len(world.actions), "error": error, "usage": usage, "seconds": round(time.time() - t0),
             "fired": [t.name for t in world.triggers if t.fired], "messages": log, "actions": world.actions}
 
 
-async def episode(task, seed: int, model: str, client: AsyncOpenAI, max_turns: int) -> dict:
+async def episode(task, seed: int, model: str, client: AsyncOpenAI, max_turns: int,
+                  protocol: bool = False, calc: bool = False) -> dict:
     world = task.build(seed)
     me = world.people[world.me]
-    messages = [{"role": "system", "content": SYSTEM.format(name=me["name"], title=me["title"], now=world.stamp())},
+    messages = [{"role": "system", "content": SYSTEM.format(name=me["name"], title=me["title"], now=world.stamp())
+                 + (PROTOCOL if protocol else "")},
                 {"role": "user", "content": task.instruction}]
     usage = {"prompt": 0, "completion": 0, "cached": 0}
     turns, error = 0, None
     t0 = time.time()
-    async with Client(build_server(world)) as mcp:
+    async with Client(build_server(world, planning=protocol, calculator=calc)) as mcp:
         tools = [tool_schema(t) for t in (await mcp.list_tools()).tools]
         while turns < max_turns:
             turns += 1
@@ -154,7 +170,7 @@ async def episode(task, seed: int, model: str, client: AsyncOpenAI, max_turns: i
         else:
             error = "max_turns"
     fails = task.check(world)
-    return {"task": task.name, "seed": seed, "model": model, "passed": not fails, "fails": fails, "turns": turns,
+    return {"task": task.name, "seed": seed, "model": model, "protocol": protocol, "calc": calc, "plans": world.scratch.get("plans", []), "passed": not fails, "fails": fails, "turns": turns,
             "tool_calls": len(world.actions), "error": error, "usage": usage, "seconds": round(time.time() - t0),
             "fired": [t.name for t in world.triggers if t.fired], "messages": messages, "actions": world.actions}
 
@@ -201,7 +217,7 @@ async def main_async(a) -> int:
             in_flight += 1
         run = episode_responses if a.provider == "openai" else episode
         try:
-            r = await run(task, a.seed, a.model, client, a.max_turns)
+            r = await run(task, a.seed, a.model, client, a.max_turns, a.protocol, a.calc)
         except Exception as e:                       # a broken trial is recorded, never silently dropped
             r = {"task": task.name, "seed": a.seed, "model": a.model, "passed": False, "fails": [], "error": repr(e)[:300],
                  "usage": {"prompt": 0, "completion": 0, "cached": 0}, "turns": 0, "tool_calls": 0, "seconds": 0}
@@ -244,6 +260,8 @@ def main() -> int:
     ap.add_argument("--parallel", type=int, default=3)
     ap.add_argument("--max-turns", type=int, default=60)
     ap.add_argument("--max-cost", type=float, default=1.00, help="USD cap over runs/ledger.json (openai only)")
+    ap.add_argument("--calc", action="store_true", help="give the agent a calculate tool")
+    ap.add_argument("--protocol", action="store_true", help="plan-and-verify work protocol + plan_write tool")
     ap.add_argument("tasks", nargs="*")
     return asyncio.run(main_async(ap.parse_args()))
 

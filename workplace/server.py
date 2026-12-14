@@ -24,7 +24,8 @@ def _match(text: str, terms: list[str]) -> bool:
     return all(t in low for t in terms)
 
 
-def build_server(world: World, name: str = "nexops-workplace") -> MCPServer:
+def build_server(world: World, name: str = "nexops-workplace", planning: bool = False,
+                 calculator: bool = False) -> MCPServer:
     srv = MCPServer(name, instructions=(
         "NexOps internal workplace apps: people directory, chat, mail, calendar and docs. You act as "
         f"{world.people[world.me]['name']} <{world.email_of(world.me)}>. All times are UTC (ISO-8601, 'Z')."))
@@ -358,7 +359,59 @@ def build_server(world: World, name: str = "nexops-workplace") -> MCPServer:
                 d["shared_with"].append(e)
         return {"shared": doc_id, "with": d["shared_with"]}
 
+    if planning:
+        @tool
+        def plan_write(plan: str) -> dict:
+            """Save your current work plan / verification notes (replaces the previous version). Private to
+            you: nobody else sees it and it changes nothing in the workplace."""
+            world.scratch.setdefault("plans", []).append({"ts": world.stamp(), "plan": plan})
+            return {"saved": len(world.scratch["plans"])}
+
+    if calculator:
+        @tool
+        def calculate(expression: str) -> dict:
+            """Evaluate an arithmetic expression exactly as a spreadsheet would: numbers, + - * / ** ( ),
+            lists/tuples and the functions round, sum, abs, min, max, len. Example:
+            sum([round(182 * 1.296, 2), round(93 * 1.296, 2)])"""
+            return {"value": _safe_eval(expression)}
+
     return srv
+
+
+_FUNCS = {"round": round, "sum": sum, "abs": abs, "min": min, "max": max, "len": len}
+
+
+def _safe_eval(expr: str):
+    import ast
+    import operator as op
+    ops = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.Pow: op.pow,
+           ast.USub: op.neg, ast.UAdd: op.pos, ast.Mod: op.mod, ast.FloorDiv: op.floordiv}
+    if len(expr) > 20000:
+        raise ToolError("expression too long")
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return n.value
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            if isinstance(n.op, ast.Pow) and abs(ev(n.right)) > 100:
+                raise ToolError("exponent too large")
+            return ops[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.UnaryOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.operand))
+        if isinstance(n, (ast.List, ast.Tuple)):
+            return [ev(e) for e in n.elts]
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in _FUNCS and not n.keywords:
+            return _FUNCS[n.func.id](*[ev(a) for a in n.args])
+        raise ToolError("only numbers, arithmetic, lists and round/sum/abs/min/max/len are allowed")
+
+    try:
+        return ev(ast.parse(expr.replace(",", ", "), mode="eval"))
+    except ToolError:
+        raise
+    except Exception as e:
+        raise ToolError(f"cannot evaluate: {e}")
 
 
 class ToolError(Exception):
