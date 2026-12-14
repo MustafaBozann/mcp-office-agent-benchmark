@@ -98,7 +98,7 @@ Stacking more rules and traps did not move the frontier model. It reads policies
 | plain, seed 2 (different invoice data) | 0/3 | $0.11 |
 | with the plan-and-verify protocol, seed 0 | 0/3 | $0.25 |
 | with a calculator tool, seed 0 | 2/3 (pass^3: no) | $0.10 |
-| nemotron-3-ultra, plain, seed 0 | NEMOTRON_RESULT | free tier |
+| nemotron-3-ultra, plain, seed 0 | 0/3 | free tier |
 
 Without a calculator the frontier model failed all 9 runs over three different invoice data sets. Every
 miss was the same kind of error: the shipments differed per data set, but they were always phantom
