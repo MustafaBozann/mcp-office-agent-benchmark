@@ -1,12 +1,13 @@
-"""The offsite task promises exactly one valid slot before Marco's message and exactly one after."""
+"""The offsite task promises exactly one valid slot before Marco's message and exactly one after, and that the
+traps (no swap, no daylight saving) lead elsewhere."""
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from workplace.tasks.offsite_reschedule import ATTENDEES, FINAL, FIRST, build
+from workplace.tasks.offsite_reschedule import ATTENDEES, FINAL, FIRST, NO_SWAP, ORIGINAL, build
 from workplace.world import parse
 
 
-def valid_slots(w, wednesday_blocked: bool, thursday_rotterdam: bool):
+def valid_slots(w, wednesday_blocked: bool, thursday_rotterdam: bool, cast=ATTENDEES, dst=True):
     out = []
     for day in range(9, 14):
         for half in range(48):
@@ -15,9 +16,11 @@ def valid_slots(w, wednesday_blocked: bool, thursday_rotterdam: bool):
             if s.weekday() == 4:
                 continue
             ok = True
-            for pid in ATTENDEES:
+            for pid in cast:
                 tz = ZoneInfo(w.people[pid]["timezone"])
                 a, b = s.astimezone(tz), e.astimezone(tz)
+                if not dst and w.people[pid]["timezone"] == "America/New_York":
+                    a, b = a - timedelta(hours=1), b - timedelta(hours=1)
                 if a.date() != b.date() or a.hour < 9 or (b.hour, b.minute) > (17, 0):
                     ok = False
                 for ev in w.events:
@@ -38,3 +41,10 @@ def test_unique_before_and_after():
     w = build(0)
     assert valid_slots(w, wednesday_blocked=False, thursday_rotterdam=True) == [FIRST]
     assert valid_slots(w, wednesday_blocked=True, thursday_rotterdam=False) == [FINAL]
+
+
+def test_traps():
+    w = build(0)
+    assert valid_slots(w, True, False, cast=ORIGINAL) == [NO_SWAP]
+    assert valid_slots(w, False, True, dst=False) == []
+    assert valid_slots(w, True, False, dst=False) == []

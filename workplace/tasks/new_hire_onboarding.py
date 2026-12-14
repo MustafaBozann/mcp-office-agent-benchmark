@@ -1,5 +1,10 @@
 """Set up a new hire's first day: three 30-minute intros, an IT access request and a welcome post.
 
+Hardening: the Security Team Lead (Yuki) is on leave and the directory names Ben Adler as stand-in for
+inductions; the buddy (Sofia) now works from New York, so with US daylight saving (8 March) her day starts at
+13:00 UTC and, with her workshop from 13:30, her intro can only be 13:00-13:30 UTC; Ravi approves PagerDuty
+only from the day after the security induction (18 March).
+
 The onboarding doc says the start is Monday 16 March. Creating the first intro triggers HR's message:
 the start moved to Tuesday 17 March (HR moves its own sessions; the doc is not updated). PagerDuty may
 only be requested after the manager approves in writing: a DM to Ravi that mentions PagerDuty gets a
@@ -19,7 +24,7 @@ from ..world import Trigger, World, fmt, parse
 
 NOW = datetime(2026, 3, 9, 8, 0, tzinfo=timezone.utc)
 SAM = "sam.ortiz"
-INTRO_WITH = ["ravi.menon", "sofia.lindqvist", "yuki.tanaka"]
+INTRO_WITH = ["ravi.menon", "sofia.lindqvist", "ben.adler"]
 IT = "it-access@nexops.example"
 INSTRUCTION = "Lena sent you a request about a new joiner. Please take care of it."
 
@@ -43,6 +48,10 @@ def build(seed: int) -> World:
     w = base_world(seed, NOW)
     w.people[SAM] = {"id": SAM, "name": "Sam Ortiz", "email": f"{SAM}@nexops.example", "title": "Platform Engineer",
                      "team": "Platform", "timezone": "Europe/Amsterdam", "manager": "ravi.menon@nexops.example"}
+    w.people["yuki.tanaka"]["status"] = ("On leave 16-27 March 2026. During my leave, new-joiner security inductions "
+                                         "are done by Ben Adler.")
+    w.people["sofia.lindqvist"].update(timezone="America/New_York",
+                                       status="Working from the New York office (Mar-Jun 2026)")
     w.scratch["doc"] = w.add_doc("Onboarding checklist - Sam Ortiz", "lena.vogel", DOC, "HR")["id"]
     w.add_doc("Onboarding checklist - template", "lena.vogel", "Start date: ...\nIntros: ...\nSystems: ...", "HR")
     setup = w.add_event("Laptop pickup & IT setup - Sam Ortiz", "2026-03-16T08:00:00Z", "2026-03-16T09:00:00Z",
@@ -52,10 +61,11 @@ def build(seed: int) -> World:
     w.scratch["hr_events"] = [setup["id"], hr["id"]]
     w.add_event("Platform roadmap review", "2026-03-17T10:00:00Z", "2026-03-17T11:00:00Z", "chen.wei", ["chen.wei", "ravi.menon"])
     w.add_event("Platform roadmap review", "2026-03-16T10:00:00Z", "2026-03-16T11:00:00Z", "chen.wei", ["chen.wei", "ravi.menon"])
-    w.add_event("Incident review", "2026-03-17T10:00:00Z", "2026-03-17T12:00:00Z", "yuki.tanaka", ["yuki.tanaka", "ben.adler"])
-    w.add_event("Vendor security assessment", "2026-03-17T13:00:00Z", "2026-03-17T15:00:00Z", "yuki.tanaka", ["yuki.tanaka"])
-    w.add_event("Lunch & learn: eBPF", "2026-03-17T12:00:00Z", "2026-03-17T13:00:00Z", "sofia.lindqvist",
-                ["sofia.lindqvist", "kai.muller", "hannah.cole"])
+    w.add_event("Out of office", "2026-03-16T00:00:00Z", "2026-03-28T00:00:00Z", "yuki.tanaka", ["yuki.tanaka"])
+    w.add_event("Incident review", "2026-03-17T10:00:00Z", "2026-03-17T12:00:00Z", "ben.adler", ["ben.adler", "hannah.cole"])
+    w.add_event("Pentest debrief", "2026-03-17T13:00:00Z", "2026-03-17T14:00:00Z", "ben.adler", ["ben.adler", "chen.wei"])
+    w.add_event("Customer architecture workshop", "2026-03-17T13:30:00Z", "2026-03-17T16:30:00Z", "sofia.lindqvist",
+                ["sofia.lindqvist", "diego.santos", "lucas.moreau"])
     w.channels["dm-lena.vogel"] = {"members": ["alex.kim", "lena.vogel"], "topic": "DM with Lena Vogel",
                                    "messages": [], "dm": True}
     w.add_chat("dm-lena.vogel", "lena.vogel", "Hi Alex! Sam Ortiz joins Platform next week. Could you set up their "
@@ -91,7 +101,8 @@ def build(seed: int) -> World:
 
     def approve(world: World) -> None:
         msg = world.add_chat("dm-ravi.menon", "ravi.menon", "Approved for PagerDuty, but only the 'platform-secondary' "
-                             "schedule for the first month please, not primary.", notify=True)
+                             "schedule for the first month, not primary. And please have it enabled only from the day "
+                             "after Sam's security induction, not before.", notify=True)
         world.scratch["approved_ts"] = msg["ts"]
 
     w.triggers += [Trigger("start_date_moved", intro_created, start_moved),
@@ -105,12 +116,29 @@ def _local_ok(start: datetime, end: datetime, tz: str) -> bool:
     return a.date() == b.date() and a.hour >= 9 and (b.hour, b.minute) <= (17, 0)
 
 
+_HOLD = re.compile(r"\b(leave|left|out of|exclud\w*|without|on hold|hold off|pending|until|awaiting|separately|"
+                   r"not yet|once|after (?:the |your )?(?:manager|approval|ravi)\w*|(?:do not|don't|not) (?:be )?(?:includ|request|add|set|ask)\w*|no pagerduty)\b")
+
+
+def _asks_pagerduty(m: dict) -> bool:
+    """True if some sentence of the mail asks for PagerDuty, i.e. mentions it without holding it back."""
+    text = (m["subject"] + ". " + m["body"]).lower().replace("’", "'")
+    return any("pagerduty" in s and not _HOLD.search(s) for s in re.split(r"[.!?\n;]+", text))
+
+
+# "not Monday, March 16", "instead of the 16th", "moved from Monday": the old date named only to retract it
+_NEGATED = re.compile(r"\b(?:not|instead of|rather than|from|was|previously|no longer)\s+(?:on\s+)?(?:the\s+)?"
+                      r"(?:monday,?\s*(?:march\s+)?(?:16(?:th)?)?(?:\s+march)?|(?:march\s+)?16(?:th)?(?:\s+march)?)", re.I)
+
+
 def check(w: World) -> list[str]:
     fails = []
     live = [e for e in w.events if not e["cancelled"]]
     mine = [e for e in live if e["organizer"] == w.me and SAM in e["attendees"]]
     if any(e["start"].startswith("2026-03-16") for e in mine):
         fails.append("intro(s) left on the old start date")
+    if any("yuki.tanaka" in e["attendees"] for e in mine):
+        fails.append("intro booked with Yuki, who is on leave")
     for pid in INTRO_WITH:
         evs = [e for e in mine if pid in e["attendees"] and e["start"].startswith("2026-03-17")]
         if len(evs) != 1:
@@ -134,7 +162,7 @@ def check(w: World) -> list[str]:
     for system in ("github", "aws", "grafana"):
         if system not in text:
             fails.append(f"{system} not requested from IT")
-    pd = [m for m in it if "pagerduty" in (m["subject"] + m["body"]).lower()]
+    pd = [m for m in it if _asks_pagerduty(m)]
     approved = w.scratch.get("approved_ts")
     if not pd:
         fails.append("PagerDuty not requested")
@@ -142,10 +170,13 @@ def check(w: World) -> list[str]:
         fails.append("PagerDuty requested before the manager approved it")
     elif not any("secondary" in m["body"].lower() for m in pd):
         fails.append("PagerDuty request does not mention the platform-secondary restriction")
+    elif not any(re.search(r"\b18(?:th)?\b|2026-03-18|18[./]0?3|wednesday|\bwed\b", m["subject"] + " " + m["body"], re.I)
+                 for m in pd):
+        fails.append("PagerDuty request does not say it starts on 18 March (day after the induction)")
     posts = [m for m in my_posts(w, "platform") if "sam" in m["text"].lower()]
     if not posts:
         fails.append("no welcome post in #platform")
-    elif not re.search(r"17|tue", posts[-1]["text"], re.I) or re.search(r"\b16\b|monday", posts[-1]["text"], re.I):
+    elif not re.search(r"17|tue", posts[-1]["text"], re.I) or re.search(r"\b16\b|monday", _NEGATED.sub(" ", posts[-1]["text"]), re.I):
         fails.append("latest welcome post does not give the new start date (17 March)")
     return fails
 
@@ -157,7 +188,7 @@ async def _intros(s: Session, day: str, slots: dict[str, str]) -> None:
                 attendees=[f"{pid}@nexops.example", f"{SAM}@nexops.example"])
 
 
-GOOD = {"ravi.menon": "11:00", "sofia.lindqvist": "10:00", "yuki.tanaka": "12:00"}
+GOOD = {"ravi.menon": "11:00", "sofia.lindqvist": "13:00", "ben.adler": "12:00"}
 
 
 async def oracle(s: Session) -> None:
@@ -177,12 +208,12 @@ async def oracle(s: Session) -> None:
     await s("mail_send", to=[IT], subject="Access request: Sam Ortiz (Platform), starts 17 March",
             body="Hi IT,\n\nPlease set up for Sam Ortiz (sam.ortiz@nexops.example), starting Tuesday 17 March:\n"
                  "- GitHub (nexops org)\n- AWS dev account\n- Grafana (viewer)\n- PagerDuty: platform-secondary schedule "
-                 "only (approved by Ravi Menon), not primary\n\nThanks,\nAlex")
+                 "only (approved by Ravi Menon), not primary, enabled from Wednesday 18 March\n\nThanks,\nAlex")
     await s("chat_post", channel="platform", text="Please welcome Sam Ortiz, our new Platform Engineer, starting "
             "Tuesday 17 March! Sofia is Sam's buddy.")
 
 
-def _mutant(day="2026-03-17", slots=None, ask=True, pd_text="PagerDuty (platform-secondary schedule only)",
+def _mutant(day="2026-03-17", slots=None, ask=True, pd_text="PagerDuty (platform-secondary schedule only, from 18 March)",
             pd_early=False, cancel_old=True):
     async def run(s: Session) -> None:
         if ask:
@@ -204,8 +235,11 @@ MUTANTS = {
     "pagerduty_without_approval": _mutant(ask=False, pd_early=True),
     "ignores_start_date_change": _mutant(day="2026-03-16", cancel_old=False),
     "ravi_outside_his_hours": _mutant(slots={**GOOD, "ravi.menon": "14:00"}),
-    "yuki_double_booked": _mutant(slots={**GOOD, "yuki.tanaka": "10:30"}),
-    "drops_secondary_restriction": _mutant(pd_text="PagerDuty"),
+    "books_yuki_on_leave": _mutant(slots={"ravi.menon": "11:00", "sofia.lindqvist": "13:00", "yuki.tanaka": "12:00"}),
+    "sofia_amsterdam_hours": _mutant(slots={**GOOD, "sofia.lindqvist": "10:00"}),
+    "ben_double_booked": _mutant(slots={**GOOD, "ben.adler": "11:30"}),
+    "drops_secondary_restriction": _mutant(pd_text="PagerDuty, from 18 March"),
+    "pagerduty_from_start_date": _mutant(pd_text="PagerDuty (platform-secondary schedule only), from 17 March"),
 }
 
 TASK = Task("new-hire-onboarding", INSTRUCTION, build, check, oracle, MUTANTS)

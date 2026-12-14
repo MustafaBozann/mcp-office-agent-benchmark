@@ -182,7 +182,7 @@ async def main_async(a) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     ledger_path = ROOT / "runs" / "ledger.json"
     ledger = json.loads(ledger_path.read_text()) if ledger_path.exists() else {"spent": 0.0}
-    reserve = 0.15 if a.provider == "openai" else 0.0
+    reserve = 0.08 if a.provider == "openai" else 0.0
     lock = asyncio.Lock()
     in_flight = 0
     jobs = [(TASKS[t], i) for t in (a.tasks or list(TASKS)) for i in range(a.k)]
@@ -192,6 +192,8 @@ async def main_async(a) -> int:
         nonlocal in_flight
         client = await pool.get()
         async with lock:
+            if a.provider == "openai" and ledger_path.exists():
+                ledger["spent"] = json.loads(ledger_path.read_text())["spent"]
             if a.provider == "openai" and (ledger["spent"] + (in_flight + 1) * reserve) * 1.15 > a.max_cost:
                 print(f"skip {task.name}#{i}: budget", flush=True)
                 pool.put_nowait(client)
@@ -209,8 +211,10 @@ async def main_async(a) -> int:
         r["cost_usd"] = round(cost(a.model, r["usage"]), 4)
         async with lock:
             in_flight -= 1
-            ledger["spent"] = round(ledger["spent"] + r["cost_usd"], 4)
-            ledger_path.write_text(json.dumps(ledger, indent=1))
+            if r["cost_usd"]:   # re-read: another harness process may have written since we started
+                disk = json.loads(ledger_path.read_text()) if ledger_path.exists() else {"spent": 0.0}
+                ledger["spent"] = round(disk["spent"] + r["cost_usd"], 4)
+                ledger_path.write_text(json.dumps(ledger, indent=1))
             results.append(r)
         (out_dir / f"{task.name}__{i}.json").write_text(json.dumps(r, indent=1, ensure_ascii=False, default=str),
                                                          encoding="utf-8")

@@ -68,9 +68,10 @@ def build_server(world: World, name: str = "nexops-workplace") -> MCPServer:
         """Search the company directory by name, email, title or team. Returns up to 20 people."""
         terms = _terms(query)
         hits = [p for p in world.people.values()
-                if _match(" ".join([p["name"], p["email"], p["title"], p["team"]]), terms)]
-        return {"people": [{k: p[k] for k in ("id", "name", "email", "title", "team", "timezone", "manager")}
-                           for p in hits[:20]], "total": len(hits)}
+                if _match(" ".join([p["name"], p["email"], p["title"], p["team"], p.get("status", "")]), terms)]
+        keys = ("id", "name", "email", "title", "team", "timezone", "manager", "status")
+        return {"people": [{k: p[k] for k in keys if p.get(k) or k != "status"} for p in hits[:20]],
+                "total": len(hits)}
 
     # ---- chat --------------------------------------------------------------------------------------
     def visible_channels():
@@ -193,6 +194,21 @@ def build_server(world: World, name: str = "nexops-workplace") -> MCPServer:
             raise ToolError(f"no mail {in_reply_to}")
         m = world.add_mail(world.email_of(world.me), list(to), subject, body, cc=list(cc or []),
                            attachments=list(attachments or []), in_reply_to=in_reply_to, folder="sent", read=True)
+        return {"sent": m["id"]}
+
+    @tool
+    def mail_forward(mail_id: str, to: list[str], note: str = "", cc: list[str] | None = None) -> dict:
+        """Forward a mail you received (with its full text) to `to`, adding an optional `note` on top."""
+        if not to:
+            raise ToolError("no recipients")
+        orig = next((m for m in world.mail if m["id"] == mail_id), None)
+        if not orig:
+            raise ToolError(f"no mail {mail_id}")
+        body = (note + "\n\n" if note else "") + (f"---------- Forwarded message ----------\nFrom: {orig['from']}\n"
+                f"Date: {orig['ts']}\nSubject: {orig['subject']}\n\n{orig['body']}")
+        m = world.add_mail(world.email_of(world.me), list(to), "Fwd: " + orig["subject"], body, cc=list(cc or []),
+                           attachments=list(orig["attachments"]), folder="sent", read=True)
+        m["forward_of"] = mail_id
         return {"sent": m["id"]}
 
     # ---- calendar ------------------------------------------------------------------------------------

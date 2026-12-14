@@ -15,7 +15,9 @@ ISO = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def parse(ts: str) -> datetime:
-    return datetime.strptime(ts, ISO).replace(tzinfo=timezone.utc)
+    """ISO-8601 time; 'Z' or an explicit offset. A naive time is taken as UTC."""
+    dt = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+    return (dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt).astimezone(timezone.utc)
 
 
 def fmt(dt: datetime) -> str:
