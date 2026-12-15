@@ -77,6 +77,11 @@ tests/                  gate test, slot-uniqueness proofs, reconciliation-vs-gen
 
 All runs are from the same seeded world per task (seed 0). `pass^k` = every one of the k runs passed.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/rules-vs-volume-dark.svg">
+  <img alt="GPT-6.2 Sol passes rule-hardened tasks but fails the volume task 0/9" src="docs/charts/rules-vs-volume-light.svg">
+</picture>
+
 **Round 1: the first three tasks**
 
 | Task | gpt-6.2-sol | nemotron-3-ultra |
