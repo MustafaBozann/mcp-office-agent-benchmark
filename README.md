@@ -1,5 +1,20 @@
 # mcp-office-agent-benchmark
 
+> Part of a series of four agent environments, built in this order: 1. [ecommerce-returns-policy-env](https://github.com/MustafaBozann/ecommerce-returns-policy-env) (policy-following and reward hacking) → 2. [agent-terminal-tasks](https://github.com/MustafaBozann/agent-terminal-tasks) (Harbor terminal tasks for coding agents) → **3. mcp-office-agent-benchmark** (multi-app office work over MCP) → 4. [finance-ops-agent-gym](https://github.com/MustafaBozann/finance-ops-agent-gym) (finance back-office RL gym).
+
+**Why I built this.** Much of the work companies want agents to do is office work spread over several apps:
+chat, mail, calendar, documents, a people directory, and colleagues who change things halfway through. After
+[agent-terminal-tasks](https://github.com/MustafaBozann/agent-terminal-tasks) showed that harder rules do not
+stop a frontier model, I built this MCP environment to test what does: more rules, or more volume.
+
+**How it went.** Rules did not work. Three tasks hardened with daylight-saving windows, contract amendments,
+phishing and approvals: GPT-6.2 Sol still 6/6. Volume did. In `monday-backlog` (a 90-line carrier invoice
+against a 110-row export) Sol failed **9 of 9 runs** over three data sets, always the same way: it waved
+through shipments that were billed but not in the export. A plan-and-verify protocol did not help. A
+calculator tool, which changed the method, raised it to 2/3. Several early "model failures" were bugs in our
+own checks, found by reading the trajectories; they are listed at the end.
+
+
 An MCP environment for evaluating AI agents at multi-step office work. A seeded fake company (NexOps)
 runs chat, mail, calendar, docs and a people directory. The agent works on behalf of one employee. It has
 to find scattered information, follow company policy, react to messages that arrive mid-task and leave
